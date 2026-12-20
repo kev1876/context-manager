@@ -1,0 +1,19 @@
+{
+  "name": "context-manager",
+  "version": "0.1.16",
+  "description": "为每个项目独立维护中文 HTML 手册，记录项目进度、决定、交付物和验收状态。",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "人机交互上下文管理器",
+    "shortDescription": "用独立的中文 HTML 手册追踪每个项目的进度、决定和交付物。",
+    "longDescription": "创建或延续桌面项目手册。通过左侧目录与模块关系图查看进度，在每个步骤核对图解、实例和成果，按时间线追溯决定。方案确认、执行授权和成果验收分开。",
+    "category": "Productivity",
+    "capabilities": [
+      "Read",
+      "Write"
+    ],
+    "defaultPrompt": [
+      "为当前项目建立上下文管理器，先把方案写进项目页供我确认。"
+    ]
+  }
+}

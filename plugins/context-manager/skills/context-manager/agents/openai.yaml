@@ -1,0 +1,5 @@
+interface:
+  display_name: "人机交互上下文管理器"
+  short_description: "为每个项目维护独立的中文桌面手册，追踪进度、决定与交付物"
+  brand_color: "#B93D21"
+  default_prompt: "请用 $context-manager 为当前项目创建或延续独立的 HTML 手册，把方案、进度、决定和交付物整理到固定入口。"

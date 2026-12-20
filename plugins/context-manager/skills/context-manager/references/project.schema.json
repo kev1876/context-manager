@@ -1,0 +1,181 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "项目手册数据",
+  "description": "对应项目页中的 project-data。引用使用稳定标识，编号由数组顺序生成。",
+  "type": "object",
+  "required": ["key", "title", "goal", "output", "current", "stages", "records", "files"],
+  "properties": {
+    "key": { "$ref": "#/$defs/id", "description": "项目唯一标识，用于隔离本地记录。" },
+    "title": { "$ref": "#/$defs/text", "description": "项目名称。" },
+    "goal": { "type": "string", "description": "项目目标。" },
+    "output": { "type": "string", "description": "最终交付物。" },
+    "pending": { "type": "string", "description": "当前待确认项，无待确认项时可留空。" },
+    "current": { "$ref": "#/$defs/id", "description": "当前阶段或子步骤的标识。" },
+    "stages": {
+      "description": "按页面展示顺序排列的阶段。",
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/stage" }
+    },
+    "modules": {
+      "description": "架构图从左到右的各列，列内节点并排关联。省略时按阶段生成。",
+      "type": "array",
+      "items": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/node" } }
+    },
+    "records": {
+      "description": "决定与变更时间线，最近的记录在前。",
+      "type": "array",
+      "items": { "$ref": "#/$defs/record" }
+    },
+    "files": {
+      "description": "按交付物标识索引的文件和页内成果。",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/id" },
+      "additionalProperties": { "$ref": "#/$defs/file" }
+    },
+    "aliases": {
+      "description": "原有页内锚点到新锚点的映射。",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/id" },
+      "additionalProperties": { "$ref": "#/$defs/id" }
+    },
+    "statusDraft": { "$ref": "#/$defs/statusDraft" }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "description": "仅用英文字母、数字、下划线或连字符。重排时保持不变。",
+      "minLength": 1,
+      "not": { "pattern": "[^A-Za-z0-9_-]" }
+    },
+    "text": { "type": "string", "pattern": "\\S", "description": "至少包含一个非空白字符。" },
+    "status": {
+      "type": "string",
+      "enum": ["later", "active", "review", "done", "unknown"],
+      "description": "依次为未开始、进行中、审核中、已完成、待核实。"
+    },
+    "icon": { "type": "string", "enum": ["rule", "template", "book", "progress", "decision", "parcel"] },
+    "stage": {
+      "type": "object",
+      "$ref": "#/$defs/step",
+      "required": ["steps"],
+      "properties": {
+        "steps": { "type": "array", "items": { "$ref": "#/$defs/step" }, "description": "此阶段的子步骤，可为空数组。" }
+      }
+    },
+    "step": {
+      "description": "阶段与子步骤共用的记录字段。",
+      "type": "object",
+      "required": ["id", "title", "out", "how", "pass", "test", "result", "status", "confirmed"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "n": { "type": "string", "description": "兼容旧稿的显示编号，页面会重新计算。" },
+        "title": { "$ref": "#/$defs/text" },
+        "map": { "type": "string", "description": "架构图中的简称。" },
+        "out": { "type": "string", "description": "预期交付物。" },
+        "how": { "type": "string", "description": "做法与依据。" },
+        "pass": { "type": "string", "description": "完成标准。" },
+        "test": { "type": "string", "description": "验证方法。" },
+        "result": { "type": "string", "description": "实际进展及交付结果。" },
+        "status": { "$ref": "#/$defs/status" },
+        "confirmed": { "type": "boolean", "description": "仅表示用户认可方案，执行和验收另行确认。" },
+        "revision": { "type": "integer", "minimum": 1, "default": 1, "description": "方案变更时，仅递增受影响项的修订号并重置其方案确认。" },
+        "acceptance": { "type": "string", "description": "验收说明，省略时由状态和交付物推定。" },
+        "files": { "type": "array", "items": { "$ref": "#/$defs/id" }, "description": "本步骤关联的交付物标识。" },
+        "evidence": { "$ref": "#/$defs/evidence" }
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "description": "已执行内容的讲解与验证记录。",
+      "properties": {
+        "image": {
+          "type": "object", "description": "项目内的标注截图。与 table、diagram 三选一。",
+          "required": ["src", "alt"],
+          "properties": {
+            "src": { "$ref": "#/$defs/text", "description": "以项目页为基准的本地相对路径。" },
+            "alt": { "$ref": "#/$defs/text", "description": "截图的关键信息与改动影响。" }
+          }
+        },
+        "table": {
+          "type": "object", "description": "数据对照表。每行与表头等长。",
+          "required": ["headers", "rows"],
+          "properties": {
+            "headers": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/text" } },
+            "rows": { "type": "array", "minItems": 1, "items": { "type": "array", "minItems": 1, "items": { "type": "string" } } }
+          }
+        },
+        "diagram": { "type": "array", "items": { "type": "string" }, "description": "做法图解的节点文字。" },
+        "icons": { "type": "array", "items": { "$ref": "#/$defs/icon" }, "description": "按图解节点顺序提供的图标。" },
+        "example": { "type": "array", "items": { "type": "string" }, "description": "逐步演示的操作实例。" },
+        "verification": { "type": "string", "description": "实测结果、差距和限制。" },
+        "search": { "type": "string", "description": "供读者试搜的关键词。" }
+      }
+    },
+    "node": {
+      "type": "object",
+      "required": ["step", "title"],
+      "properties": {
+        "step": { "$ref": "#/$defs/id", "description": "绑定阶段或步骤，状态由该项提供。" },
+        "title": { "$ref": "#/$defs/text" },
+        "icon": { "$ref": "#/$defs/icon" }
+      }
+    },
+    "record": {
+      "type": "object",
+      "required": ["id", "title", "summary", "refs", "notes"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "title": { "$ref": "#/$defs/text" },
+        "when": { "type": "string", "description": "时间线上的里程碑、版本或日期。" },
+        "before": { "type": "string", "description": "变更前的情况。" },
+        "summary": { "type": "string", "description": "当前结论。" },
+        "notes": { "type": "array", "items": { "type": "string" }, "description": "依据、变更过程和指定保留的内容。" },
+        "refs": { "type": "array", "items": { "$ref": "#/$defs/id" }, "description": "所有关联阶段与子步骤的标识。" },
+        "links": { "type": "array", "items": { "$ref": "#/$defs/link" } }
+      }
+    },
+    "link": {
+      "type": "object",
+      "required": ["name", "url"],
+      "properties": {
+        "name": { "$ref": "#/$defs/text" },
+        "url": { "$ref": "#/$defs/text", "description": "可打开的文件路径、页内锚点或网页链接。" }
+      }
+    },
+    "file": {
+      "type": "object",
+      "required": ["name", "step"],
+      "properties": {
+        "name": { "$ref": "#/$defs/text" },
+        "step": { "$ref": "#/$defs/id", "description": "所属阶段或子步骤的标识。" },
+        "kind": { "type": "string", "enum": ["web", "md", "list"], "default": "list" },
+        "hint": { "type": "string", "description": "版本或简短说明。" },
+        "detail": { "type": "string", "description": "文件职责和使用约束。" },
+        "url": { "$ref": "#/$defs/text", "description": "相对路径从项目页算起，未生成的文件省略此字段。" },
+        "action": { "type": "string", "const": "editor", "description": "打开内置文稿编辑器。" }
+      }
+    },
+    "statusDraft": {
+      "type": "object",
+      "description": "接手已有项目时的状态建议。用户确认前保留原状态。",
+      "required": ["version", "items"],
+      "properties": {
+        "version": { "$ref": "#/$defs/text", "description": "供用户确认的草案版本。" },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["step", "status", "reason"],
+            "properties": {
+              "step": { "$ref": "#/$defs/id" },
+              "status": { "$ref": "#/$defs/status" },
+              "reason": { "$ref": "#/$defs/text", "description": "建议状态的依据，待核实时说明缺少什么。" }
+            }
+          }
+        }
+      }
+    }
+  }
+}
