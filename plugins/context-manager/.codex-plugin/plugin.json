@@ -1,6 +1,6 @@
 {
   "name": "context-manager",
-  "version": "0.1.16",
+  "version": "0.1.17",
   "description": "为每个项目独立维护中文 HTML 手册，记录项目进度、决定、交付物和验收状态。",
   "skills": "./skills/",
   "interface": {

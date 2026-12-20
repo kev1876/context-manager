@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""离线创建、读取、续写和检查项目手册。只使用 Python 3.9+ 标准库。"""
+"""离线管理项目手册。仅 skill-update 联网检查和更新 Context Manager。"""
 import argparse
+import ast
+import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 from html import escape
@@ -15,6 +18,16 @@ TEMPLATE = SKILL / 'assets/index.html'
 SCHEMA = SKILL / 'references/project.schema.json'
 ENTRY = '人机交互上下文管理器/index.html'
 BLOCK = re.compile(r'<script type="application/json" id="project-data">(.*?)</script>', re.S)
+UPSTREAM = 'https://github.com/kev1876/context-manager.git'
+CLT_GIT = Path('/Library/Developer/CommandLineTools/usr/bin/git')
+MARKET = 'context-manager-tools'
+PLUGIN = 'plugins/context-manager/'
+PACKAGE = 'skills/context-manager/'
+FILES = ('SKILL.md', 'agents/openai.yaml', 'assets/index.html',
+         'references/project.schema.json', 'scripts/project.py')
+MANIFESTS = ('plugin.json', '.codex-plugin/plugin.json')
+VERSION = r'(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)'
+LIMIT = 4 * 1024 * 1024
 
 
 def require(ok, message):
@@ -193,7 +206,225 @@ def write_page(page, original, updated):
         tmp.unlink(missing_ok=True)
 
 
+def command(args, cwd=None, env=None):
+    try:
+        p = subprocess.run(args, cwd=cwd, env=env,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, timeout=180)
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError('检查更新超时，未能确认最新版。') from exc
+    require(p.returncode == 0, f'{args[0]} 执行失败，无法确认更新。' +
+            p.stderr.decode('utf-8', 'replace')[-400:])
+    return p.stdout
+
+
+def version(raw):
+    front = raw.decode('utf-8', 'replace').replace('\r\n', '\n').split('---\n', 2)
+    if len(front) == 3 and not front[0] and re.search(r'^name: context-manager$', front[1], re.M):
+        found = re.findall(r'^  version: "(' + VERSION + r')"$', front[1], re.M)
+        if len(found) == 1:
+            return found[0]
+    return None
+
+
+def distribution(git, commit):
+    """只读取指定提交中的数据，不检出或运行下载的代码。"""
+    tree = git('ls-tree', '-r', commit + ':' + PLUGIN.rstrip('/')).decode().splitlines()
+    files = {}
+    expected = {PACKAGE + f for f in FILES} | set(MANIFESTS)
+    for line in tree:
+        info, name = line.split('\t', 1)
+        mode, kind, oid = info.split()
+        require(kind == 'blob' and mode in ('100644', '100755') and name in expected,
+                '远端包结构有变化，请先核对新版安装说明。')
+        require(0 < int(git('cat-file', '-s', oid)) <= LIMIT, '远端文件大小异常：' + name)
+        raw = git('cat-file', 'blob', oid)
+        require(raw.decode().strip() and b'\0' not in raw, '远端文件无效：' + name)
+        files[name] = raw
+    require(files.keys() == expected, '远端包缺少文件。')
+    latest = version(files[PACKAGE + 'SKILL.md'])
+    require(latest, '远端 Skill 名称或版本无效。')
+    for name in MANIFESTS:
+        manifest = decode(files[name].decode())
+        require(isinstance(manifest, dict) and manifest.get('name') == 'context-manager'
+                and manifest.get('version') == latest, '插件清单与 Skill 的版本不一致。')
+    template = content(files[PACKAGE + 'assets/index.html'].decode())
+    schema = decode(files[PACKAGE + 'references/project.schema.json'].decode())
+    require(isinstance(template, dict) and template.get('stages') and isinstance(schema, dict)
+            and isinstance(schema.get('properties'), dict) and 'stages' in schema['properties'] and
+            b'interface:' in files[PACKAGE + 'agents/openai.yaml'], '模板、数据结构或界面配置不完整。')
+    tree = ast.parse(files[PACKAGE + 'scripts/project.py'].decode())
+    require(any(isinstance(n, ast.FunctionDef) and n.name == 'main' for n in tree.body),
+            '远端脚本缺少入口。')
+    return latest, files
+
+
+def matches_release(git, commit, prefix, local):
+    """允许缺件，但其余文件必须共同对应主线上的一个版本。"""
+    def blob_id(raw):
+        return hashlib.sha1(b'blob %d\0' % len(raw) + raw, usedforsecurity=False).hexdigest()
+
+    known = {prefix + name: blob_id(raw) for name, raw in local.items()}
+    history = git('log', '--first-parent', '--format=%H', commit, '--', prefix)
+    for oid in history.decode().splitlines():
+        entries = git('ls-tree', '-r', oid, '--', prefix).decode().splitlines()
+        hashes = {name: info.split()[-1] for info, name in (s.split('\t', 1) for s in entries)}
+        if all(hashes.get(name) == digest for name, digest in known.items()):
+            return True
+    return False
+
+
+def read_install(root, names):
+    require(root.is_dir() and root.resolve() == root, '找不到独立安装目录或路径含符号链接：' + str(root))
+    result = {}
+    for name in names:
+        path = root / name
+        require(path.resolve() == path and not path.is_symlink(), '拒绝跟随链接：' + name)
+        if path.exists():
+            require(path.is_file() and path.stat().st_nlink == 1 and path.stat().st_size <= LIMIT,
+                    '非常规文件、硬链接或文件过大：' + name)
+            result[name] = path.read_bytes()
+    return result
+
+
+def replace_file(path, raw):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=path.parent) as directory:
+        tmp = Path(directory) / path.name
+        with tmp.open('xb') as out:
+            out.write(raw)
+            out.flush()
+            os.fsync(out.fileno())
+        tmp.chmod(path.stat().st_mode & 0o777 if path.exists() else 0o600)
+        os.replace(tmp, path)
+
+
+def update_direct(root, old, new, changes):
+    written = []
+    try:
+        for name in changes:
+            require(read_install(root, [name]).get(name) == old.get(name),
+                    '更新期间文件已变化：' + name)
+            replace_file(root / name, new[name])
+            written.append(name)
+        require(read_install(root, new) == new, '更新后复查失败。')
+    except BaseException as error:
+        unrestored = []
+        for name in reversed(written):
+            try:
+                if read_install(root, [name]).get(name) != new[name]:
+                    unrestored.append(name)
+                elif name in old:
+                    replace_file(root / name, old[name])
+                else:
+                    (root / name).unlink()
+            except (ValueError, OSError):
+                unrestored.append(name)
+        if unrestored:
+            raise ValueError('更新中断，请对照备份核实：' + '、'.join(unrestored)) from error
+        raise
+
+
+def codex(*args):
+    data = decode(command(['codex', 'plugin', *args, '--json']).decode())
+    require(isinstance(data, dict) and not data.get('errors'), '插件管理器报告错误，请检查安装。')
+    return data
+
+
+def plugin_root(home):
+    installed = codex('list', '--marketplace', MARKET).get('installed', [])
+    match = [p for p in installed if p.get('pluginId') == 'context-manager@' + MARKET]
+    require(len(match) == 1, '未找到唯一的 Context Manager 插件安装。')
+    source = match[0].get('marketplaceSource', {})
+    require(source.get('sourceType') == 'git' and source.get('ref') in (None, 'main')
+            and source.get('source') in (UPSTREAM, UPSTREAM.removesuffix('.git'), 'kev1876/context-manager'),
+            '插件市场并非官方 main 来源，已停止。')
+    # 部分 CLI 版本的 JSON 省略 ref，另行检查市场快照的实际分支。
+    snapshot = Path(match[0].get('source', {}).get('path', ''))
+    require(snapshot.is_absolute() and snapshot.parts[-2:] == ('plugins', 'context-manager')
+            and (snapshot.parent.parent / '.git/HEAD').read_text().strip() == 'ref: refs/heads/main',
+            '无法确认插件市场使用 main，已停止。')
+    v = match[0].get('version')
+    require(isinstance(v, str) and re.fullmatch(VERSION, v), '无法确认插件版本。')
+    return home / 'plugins/cache' / MARKET / 'context-manager' / v, snapshot
+
+
+def skill_update(check_only=False, repair=False, plugin=False):
+    home = Path(os.environ.get('CODEX_HOME') or Path.home() / '.codex').expanduser()
+    require(home.is_absolute(), 'CODEX_HOME 需要绝对路径。')
+    home = home.resolve()
+    target = plugin_root(home)[0] if plugin else home / 'skills/context-manager'
+    # 临时裸仓库保留主线历史，用于区分官方旧文件和无法核实的本地修改。
+    with tempfile.TemporaryDirectory() as directory:
+        env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
+        env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1', GIT_TERMINAL_PROMPT='0',
+                   GIT_ALLOW_PROTOCOL='https' if UPSTREAM.startswith('https://') else 'file')
+
+        def git(*args):
+            return command([str(CLT_GIT) if CLT_GIT.is_file() else 'git', '--no-replace-objects',
+                            '-c', 'core.hooksPath=' + os.devnull, *args], cwd=directory, env=env)
+
+        git('clone', '--bare', '--quiet', '--no-tags', '--single-branch', '--branch', 'main', UPSTREAM, '.')
+        commit = git('rev-parse', '--verify', 'refs/heads/main^{commit}').decode().strip()
+        latest, files = distribution(git, commit)
+        wanted = files if plugin else {name: files[PACKAGE + name] for name in FILES}
+        local = read_install(target, wanted)
+        md = (PACKAGE if plugin else '') + 'SKILL.md'
+        current = version(local.get(md, b''))
+        print(f'本机 {current or "版本未知"}，GitHub main {latest}，提交 {commit}')
+        changes = [name for name in wanted if local.get(name) != wanted[name]]
+        if not changes and (not plugin or target.name == latest):
+            print('已是最新版本，所有分发文件一致。')
+            return
+        for name in changes:
+            print('内容不同' if name in local else '缺失', name)
+        require(not check_only, '仅检查，未修改安装。')
+        for v in [current, target.name if plugin else None]:
+            require(not v or tuple(map(int, v.split('.'))) <= tuple(map(int, latest.split('.'))),
+                    '本机版本较新，拒绝降级。')
+        require(local, '未找到已安装的文件，请先安装 Context Manager。')
+        prefix = PLUGIN if plugin else PLUGIN + PACKAGE
+        require(repair or matches_release(git, commit, prefix, local),
+                '可能有本地修改或版本混用。请核对差异，确认备份后覆盖才使用 --repair。')
+        if plugin:
+            extras = [p for p in target.rglob('*') if p.is_symlink() or
+                      (not p.is_dir() and p.relative_to(target).as_posix() not in wanted)]
+            require(not extras, '插件目录有额外文件，请先保留并核对。')
+        backups = home / 'backups'
+        require(backups.resolve() == backups, '备份目录含符号链接。')
+        backups.mkdir(mode=0o700, exist_ok=True)
+        backup = Path(tempfile.mkdtemp(prefix='context-manager-', dir=backups))
+        for name, raw in local.items():
+            path = backup / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(raw)
+        require(read_install(backup, wanted) == local and read_install(target, wanted) == local,
+                '备份复核失败或原件已变化，停止更新。')
+        print('原件备份', backup)
+        if plugin:
+            codex('marketplace', 'upgrade', MARKET)
+            target, snapshot = plugin_root(home)
+            require(read_install(snapshot, wanted) == wanted,
+                    '市场快照与已核对的 main 提交不符，停止重装，请检查备份。')
+            if target.name != latest or not target.exists() or read_install(target, wanted) != wanted:
+                codex('add', 'context-manager@' + MARKET)
+                target, _ = plugin_root(home)
+            require(target.name == latest and read_install(target, wanted) == wanted,
+                    '插件更新后复查未通过，已保留备份。')
+        else:
+            update_direct(target, local, wanted, changes)
+        print(f'更新及修复完成，已逐文件复核 {latest} {commit}。请在新会话中使用。')
+
+
 def main():
+    if sys.argv[1:2] == ['skill-update']:
+        p = argparse.ArgumentParser(prog='project.py skill-update', description='检查 GitHub main，更新并复核当前安装。')
+        actions = p.add_mutually_exclusive_group()
+        actions.add_argument('--check-only', action='store_true', help='只核对，不更新')
+        actions.add_argument('--repair', action='store_true', help='已确认备份并覆盖有本地修改的分发文件')
+        p.add_argument('--plugin', action='store_true', help='通过 Codex CLI 更新插件版')
+        skill_update(**vars(p.parse_args(sys.argv[2:])))
+        return
     p = argparse.ArgumentParser(description=__doc__, epilog='已有项目先 export，修订导出的 JSON 后再 update。执行与验收须有用户聊天授权。')
     p.add_argument('action', choices=['init', 'export', 'update', 'check'])
     p.add_argument('--root', type=Path, required=True, help='已存在的项目根目录')
@@ -241,5 +472,5 @@ def main():
 if __name__ == '__main__':
     try:
         main()
-    except (ValueError, OSError, RuntimeError) as error:
+    except (ValueError, OSError, RuntimeError, SyntaxError) as error:
         sys.exit(f'未完成操作。{error}')
