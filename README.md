@@ -27,6 +27,26 @@ codex plugin marketplace add kev1876/context-manager
 codex plugin add context-manager@context-manager-tools
 ```
 
+## 检查更新与修复
+
+从 v0.1.17 起，在对话中说「检查 Context Manager 更新」即可。工具会读取 [GitHub 主分支](https://github.com/kev1876/context-manager/tree/main)，检查本机版本和文件内容，备份后更新旧版、补齐缺失文件，最后逐个复核。版本号相同也会比较文件。如果只想查看差异，请说「只检查版本，不更新」。
+
+命令行需要 Python 3.9+ 和 Git。进入已安装的 Skill 目录，按需运行以下命令。
+
+```sh
+# 只检查，发现差异或无法核实时返回非零状态
+python3 -I scripts/project.py skill-update --check-only
+
+# 检查、更新并复核
+python3 -I scripts/project.py skill-update
+```
+
+- **首次从旧版升级**或本机脚本缺失时，先下载并解压 [main 源码](https://github.com/kev1876/context-manager/archive/refs/heads/main.zip)，在解压后的 `plugins/context-manager/skills/context-manager/` 中运行上述命令。默认目标为 `$CODEX_HOME/skills/context-manager`，未设置时使用 `~/.codex/skills/context-manager`。
+- **插件版**在以上命令后加 `--plugin`。需要支持 [Git 插件市场更新](https://developers.openai.com/plugins/build/plugins) 的 Codex CLI。工具只请求更新 `context-manager-tools`，随后核对已安装的插件清单和 Skill 文件。发现不一致时尝试通过原市场重新安装并复查。
+- **本地改动**无法与主分支历史核对时，先停下并列出文件。确认要用官方文件替换后再加 `--repair`。备份保存在 Codex 主目录下的 `backups/context-manager-*`。无法确认远端内容或本机版本更高时不覆盖。
+
+更新后在新会话中使用。安装维护不迁移已有项目的 HTML，不读取浏览器批注，也不会在平时建页、续写时自动联网。
+
 ## 第一次使用
 
 在项目目录打开新的 Codex 对话，选择 `context-manager`（插件版为 `context-manager:context-manager`），输入以下需求。
