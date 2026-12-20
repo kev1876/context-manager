@@ -1,0 +1,5 @@
+/人机交互上下文管理器/
+.DS_Store
+__pycache__/
+*.py[cod]
+.context-*.bak
